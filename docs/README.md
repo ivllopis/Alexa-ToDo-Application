@@ -3,7 +3,7 @@
 
 **Version:** 1.2  
 **Last updated:** December 2026  
-**Scope:** This PRD describes the **current configuration and behavior** of the application as implemented in the repository. For agreed future changes (Refresh button, dynamic tags, etc.), see **[PRD — Desired changes](prd/desired-changes-prd.md)**.
+**Scope:** This PRD describes the **current configuration and behavior** of the application as implemented in the repository. Agreed future changes (e.g. a Refresh button, data-driven tags) are not described here.
 
 ---
 
@@ -276,7 +276,7 @@ If you are moving from integer entity keys to string keys (Todoist item id as st
 1. Set the five Todoist project ID environment variables (see §8.1) in your target environment (e.g. in `.env` or deployment config).
 2. Run the one-time migration script from the project root:  
    `node scripts/migrate-datastore-ids-to-string.js`  
-   > **Note (Dec 2026):** this script is **not in the repository** (no `scripts/` folder exists, now or in git history). If the migration has already been done, this section is historical; if you still need to run it, the script must be recovered or rewritten first (see the design doc and work plan in `docs/design/` and `docs/work_plans/`).  
+   > **Note (Dec 2026):** this script is **not in the repository** (no `scripts/` folder exists, now or in git history). If the migration has already been done, this section is historical; if you still need to run it, the script must be recovered or rewritten first.  
    Optionally run with `--dry-run` first to log planned changes without writing. The script matches existing (integer-keyed) entities to current Todoist items: first by **API-derived Name** (the Name returned by getShowData / getVideogameData / getBookData for each Todoist item, i.e. the same as stored in Datastore), then by raw Todoist `item.content`. It prompts for confirmation per match, creates new string-keyed entities, and sets `IsClone=true` on the originals. Unmatched Todoist items are added as new entries.
 3. Verify in Datastore: new string-keyed entities exist and originals have `IsClone=true` where a match was applied.
 4. Deploy the app with the same env vars set. Sync will use string ids and env-based project IDs.
@@ -299,8 +299,7 @@ Do not store real project IDs or secrets in documentation or version control.
 ## 10. Open Questions for Product / Dev (current)
 
 - **CORS:** `app.js` currently hardcodes `Access-Control-Allow-Origin: http://localhost:5000` for every environment. It has no practical effect today, because the browser calls the app on its own origin (same-origin requests don't use CORS). Open question: remove the middleware, or make the origin configurable per environment (e.g. an env var). Do not hardcode production URLs in docs or code.
-- **Frontend base URL:** the carousel scripts (`views/partials/footer_carousel_*.hbs`) hardcode the production URL as `home_url`, so a local or staging instance loads its data from production. Fix agreed in [Responsiveness PRD](prd/responsiveness-improvements-prd.md) §1 (relative URLs).
-- Other previously open items (sync trigger, Todoist IDs, tags, auth, APPLICATION_LOGIN_SECRET) are addressed in **[PRD — Desired changes](prd/desired-changes-prd.md)**.
+- **Frontend base URL:** the carousel scripts (`views/partials/footer_carousel_*.hbs`) hardcode the production URL as `home_url`, so a local or staging instance loads its data from production. Agreed fix: use relative URLs.
 
 ---
 
@@ -310,4 +309,4 @@ Do not store real project IDs or secrets in documentation or version control.
 |---------|------------|---------|
 | 1.0     | Feb 2025   | Initial PRD from repository review. |
 | 1.1     | Feb 2026   | Todoist: document API v1 Sync endpoint, correct URL, and form-urlencoded request format (fix for 400 Bad Request). |
-| 1.2     | Dec 2026   | §6.2 sync steps corrected to match code (transaction runs after all external calls; error paths). §8.3 note: migration script not in repo. §10: CORS and frontend base URL are hardcoded (previously described as per-environment). |
+| 1.2     | Dec 2026   | §6.2 sync steps corrected to match code (transaction runs after all external calls; error paths). §8.3 note: migration script not in repo. §10: CORS and frontend base URL are hardcoded (previously described as per-environment). Removed links to draft PRDs and design docs, which are no longer kept in the repository. |

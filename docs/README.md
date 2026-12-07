@@ -1,9 +1,9 @@
 # Product Requirements Document (PRD)
 ## Media Backlog & Recommender Application
 
-**Version:** 1.0  
-**Last updated:** February 2025  
-**Scope:** This PRD describes the **current configuration and behavior** of the application as implemented in the repository. For agreed future changes (Refresh button, configurable Todoist IDs, dynamic tags, etc.), see **[PRD — Desired changes](prd/desired-changes-prd.md)**.
+**Version:** 1.2  
+**Last updated:** December 2026  
+**Scope:** This PRD describes the **current configuration and behavior** of the application as implemented in the repository. For agreed future changes (Refresh button, dynamic tags, etc.), see **[PRD — Desired changes](prd/desired-changes-prd.md)**.
 
 ---
 
@@ -189,17 +189,20 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 
 1. **Read sync token:** Query Datastore for `Sync_token` entity. If none, use `'*'`; otherwise use stored token.
 2. **Get Twitch token:** For IGDB calls during the run.
-3. **Start Datastore transaction.**
-4. **Call Todoist Sync API** with the chosen sync token.
-5. **For each item in `data.items`:**
+3. **Call Todoist Sync API** with the chosen sync token. If an incremental sync returns HTTP 400 (e.g. invalid token), retry once with a full sync (`'*'`).
+4. **Create the transaction object** (`datastore.transaction()`); it is **not started yet**.
+5. **For each item in `data.items`** (all external API calls and Datastore reads happen here, **outside** the transaction; results are collected in `batchStoreEntities` / `batchDeleteEntities`):
    - **If `is_deleted`:** Resolve kind by trying Videogame → Serie → Movie → Book → Not_found by id; add entity key to `batchDeleteEntities`.
    - **Else, by `project_id`:**
      - **Series/Movies:** Key = Serie or Movie with `item.id`. If `item.checked`, update entity to `Completed = true`, `Date_completion = item.completed_at` and add to `batchStoreEntities`; else fetch OMDb data, merge tags and preserved fields (Tags, Cover_selected, Date_completion, Expected_time_to_beat_h, First_playthrough_h, Linked_video), handle Not_found and re-store.
      - **Videogames (PC/PS4):** Same pattern; key = Videogame with `item.id`; fetch from IGDB + cover + genres; preserve same fields on update.
      - **Books:** Key = Book with `item.id`; fetch from Open Library; preserve same fields on update.
-6. **Apply transaction:** `transaction.delete(batchDeleteEntities)`, `transaction.save(batchStoreEntities)`, save new sync token entity, then `transaction.commit()`.
+6. **Run and apply transaction:** `transaction.run()`, then `transaction.delete(batchDeleteEntities)`, `transaction.save(batchStoreEntities)`, save new sync token entity, then `transaction.commit()`.
 7. **Post-commit:** Call `updateSlideNumbersDatabase()` to recalculate `Slide_number` for all kinds (and platforms for Videogames) so carousel order is consistent.
-8. **On any error:** `transaction.rollback()`; sync token is not updated, so next run will retry the same delta.
+8. **On errors:**
+   - **During steps 6–7:** `transaction.rollback()` is called and the error is logged (`stage: transaction_commit`) but not rethrown. Note that a failure in step 7 happens after the commit, so the data and token are already saved.
+   - **During steps 1–5** (Todoist, enrichment APIs, reads): nothing has been written; the error is logged (`stage: update_database`) and **rethrown** to the caller. `app.js` catches it and logs that the startup sync failed, so the instance keeps running and serves the data already in Datastore.
+   - In both cases the sync token is only ever written by a successful commit, so the next run retries the same delta.
 
 ### 6.3 Consistency guarantees
 
@@ -273,6 +276,7 @@ If you are moving from integer entity keys to string keys (Todoist item id as st
 1. Set the five Todoist project ID environment variables (see §8.1) in your target environment (e.g. in `.env` or deployment config).
 2. Run the one-time migration script from the project root:  
    `node scripts/migrate-datastore-ids-to-string.js`  
+   > **Note (Dec 2026):** this script is **not in the repository** (no `scripts/` folder exists, now or in git history). If the migration has already been done, this section is historical; if you still need to run it, the script must be recovered or rewritten first (see the design doc and work plan in `docs/design/` and `docs/work_plans/`).  
    Optionally run with `--dry-run` first to log planned changes without writing. The script matches existing (integer-keyed) entities to current Todoist items: first by **API-derived Name** (the Name returned by getShowData / getVideogameData / getBookData for each Todoist item, i.e. the same as stored in Datastore), then by raw Todoist `item.content`. It prompts for confirmation per match, creates new string-keyed entities, and sets `IsClone=true` on the originals. Unmatched Todoist items are added as new entries.
 3. Verify in Datastore: new string-keyed entities exist and originals have `IsClone=true` where a match was applied.
 4. Deploy the app with the same env vars set. Sync will use string ids and env-based project IDs.
@@ -294,7 +298,8 @@ Do not store real project IDs or secrets in documentation or version control.
 
 ## 10. Open Questions for Product / Dev (current)
 
-- **CORS:** Origin is set per environment (e.g. local dev vs production). Do not hardcode production URLs in docs or code.
+- **CORS:** `app.js` currently hardcodes `Access-Control-Allow-Origin: http://localhost:5000` for every environment. It has no practical effect today, because the browser calls the app on its own origin (same-origin requests don't use CORS). Open question: remove the middleware, or make the origin configurable per environment (e.g. an env var). Do not hardcode production URLs in docs or code.
+- **Frontend base URL:** the carousel scripts (`views/partials/footer_carousel_*.hbs`) hardcode the production URL as `home_url`, so a local or staging instance loads its data from production. Fix agreed in [Responsiveness PRD](prd/responsiveness-improvements-prd.md) §1 (relative URLs).
 - Other previously open items (sync trigger, Todoist IDs, tags, auth, APPLICATION_LOGIN_SECRET) are addressed in **[PRD — Desired changes](prd/desired-changes-prd.md)**.
 
 ---
@@ -305,3 +310,4 @@ Do not store real project IDs or secrets in documentation or version control.
 |---------|------------|---------|
 | 1.0     | Feb 2025   | Initial PRD from repository review. |
 | 1.1     | Feb 2026   | Todoist: document API v1 Sync endpoint, correct URL, and form-urlencoded request format (fix for 400 Bad Request). |
+| 1.2     | Dec 2026   | §6.2 sync steps corrected to match code (transaction runs after all external calls; error paths). §8.3 note: migration script not in repo. §10: CORS and frontend base URL are hardcoded (previously described as per-environment). |

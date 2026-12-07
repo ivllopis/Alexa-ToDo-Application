@@ -2,3 +2,11 @@
 node_modules/
 recommender-279710-3de9c6e2e6e5.json
 test.js
+# Local backlog (bugs, tasks, features, deploy queue) — never committed
+backlog/
+# Draft docs (PRDs, design docs, work plans) and agent configuration — kept locally, never committed
+# docs/README.md (main PRD, current behavior) is the exception and is committed
+docs/*
+!docs/README.md
+CLAUDE.md
+.claude/

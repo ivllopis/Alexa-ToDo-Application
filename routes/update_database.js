@@ -258,18 +258,11 @@ async function getBookData(book_title) {
 }
 
 async function updateSlideNumbersDatabase() {
-    return new Promise( async (resolve, reject) => {
-        try{
-            // Update Slide_number property for each kind
-            let batchUpdateEntities = await calculateSlideNumbersEntireDatabase();
-            if(batchUpdateEntities.length) {
-                await datastore.save(batchUpdateEntities);
-                resolve();
-            }
-        } catch (error) {
-            reject(error);
-        }
-    });
+    // Update Slide_number property for each kind (nothing to save on an empty database)
+    const batchUpdateEntities = await calculateSlideNumbersEntireDatabase();
+    if(batchUpdateEntities.length) {
+        await datastore.save(batchUpdateEntities);
+    }
 }
 
 async function completedElementfromtheDatabase(entityKey, date) {
@@ -286,11 +279,12 @@ async function completedElementfromtheDatabase(entityKey, date) {
 
             // Check if the entity exists in the database (it should, as we are updating information)
             if(!entity){
-                entityKey.kind = 'Not_found'
-                [entity] = await datastore.get(entityKey);
+                // Items that never matched an external API are stored under the Not_found kind
+                const notFoundKey = datastore.key(['Not_found', entityKey.name]);
+                [entity] = await datastore.get(notFoundKey);
                 if(!entity){
                     console.warn(`Warning: I cannot mark ${entityKey.name} as completed, because I could not find it in the database.`);
-                    reject(-1);
+                    resolve(null);
                     return;
                 }
             }
@@ -564,7 +558,7 @@ async function updateDatabase() {
                 if(item.checked){
                     try{
                         let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity !== -1){
+                        if(updatedEntity){
                             batchStoreEntities.push({
                                 key: updatedEntity[datastore.KEY],
                                 data: updatedEntity,
@@ -590,7 +584,7 @@ async function updateDatabase() {
                 if(item.checked){
                     try{
                         let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity !== -1){
+                        if(updatedEntity){
                             batchStoreEntities.push({
                                 key: updatedEntity[datastore.KEY],
                                 data: updatedEntity,
@@ -615,7 +609,7 @@ async function updateDatabase() {
                 if(item.checked){
                     try{
                         let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity !== -1){
+                        if(updatedEntity){
                             batchStoreEntities.push({
                                 key: updatedEntity[datastore.KEY],
                                 data: updatedEntity,

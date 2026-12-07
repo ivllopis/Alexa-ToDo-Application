@@ -92,7 +92,11 @@ app.use('/videogames', videogamesRouter);
 app.use('/books', booksRouter);
 app.use('/auth', authRouter);
 
-updateDatabase();
+// A failed sync must not crash the instance: keep serving what is already in Datastore.
+// The details are already logged by logSyncError in routes/update_database.js.
+updateDatabase().catch(() => {
+  console.error('Startup sync failed; serving existing Datastore data.');
+});
 
 app.get('/', (req, res) => {
   res.redirect('/series');

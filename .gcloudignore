@@ -15,3 +15,12 @@
 
 # Node.js dependencies:
 node_modules/
+
+
+# Local backlog — never deployed
+backlog/
+
+# Docs and agent configuration — never deployed
+docs/
+CLAUDE.md
+.claude/

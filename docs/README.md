@@ -224,16 +224,16 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 - **Auth:** `/auth`, `/auth/login`, `/auth/logout` (GET/POST as needed).
 - **Category pages (auth required):**  
   `/series`, `/series/completed`, `/movies`, `/movies/completed`, `/books`, `/books/completed`, `/videogames`, `/videogames/ps4`, `/videogames/pc`, `/videogames/ps4_completed`, `/videogames/pc_completed`.
-- **Data APIs (used by frontend):**
+- **Data APIs (used by frontend, all require login):** handlers are in `routes/respond.js`. Not logged in → redirect to `/auth/login`. Errors return JSON `{ error }` with status `400` (invalid id), `404` (item not found, or nothing to recommend) or `500` (server error; details only in the server log as a `route_error` line).
   - **Covers / list for carousel:** e.g. `GET /series/infoSeries`, `GET /series/completed/infoSeries`, same pattern for movies, books, and videogames (with platform).
   - **Single item by slide index:** e.g. `GET /series/:id`, `GET /videogames/pc/:id`.
-  - **Random recommendation:** e.g. `GET /series/any`, `GET /series/any/:filtertag`, same for completed and for other categories/platforms.
+  - **Random recommendation:** e.g. `GET /series/any`, `GET /series/any/:filtertag`, same for completed and for other categories/platforms. The item is picked uniformly at random; `GET /videogames/any` and `/videogames/any_completed` pick PC or PS4 at random and fall back to the other platform when one is empty.
 
 ### 7.3 Carousel and tags
 
 - Each category view loads cover list from the corresponding `info*` endpoint and renders slides with `data-slide-number` and tag names as CSS classes.
 - Tag buttons (e.g. "Animes", "Souls-like") filter slides client-side by showing/hiding elements with matching class; "Clear filters" resets.
-- "Recommend me" uses current filter: if a tag is selected, calls `.../any/:filtertag`; otherwise `.../any`. Response includes `index` and `data`; carousel jumps to `index` and modal shows `data`.
+- "Recommend me" uses current filter: if a tag is selected, calls `.../any/:filtertag`; otherwise `.../any`. Response includes `index` and `data`; carousel jumps to `index` and modal shows `data`. If the request fails (nothing to recommend, server error, expired session), the modal shows a short message instead (`loadIntoModal` in `views/partials/footer.hbs`).
 - "Info" uses the current center slide's `data-slide-number` to fetch full entity and display it in the modal (cover, synopsis, year, tags, completion date, videogame-specific fields, linked video, etc.).
 
 ### 7.4 Navigation and defaults
@@ -310,3 +310,4 @@ Do not store real project IDs or secrets in documentation or version control.
 | 1.0     | Feb 2025   | Initial PRD from repository review. |
 | 1.1     | Feb 2026   | Todoist: document API v1 Sync endpoint, correct URL, and form-urlencoded request format (fix for 400 Bad Request). |
 | 1.2     | Dec 2026   | §6.2 sync steps corrected to match code (transaction runs after all external calls; error paths). §8.3 note: migration script not in repo. §10: CORS and frontend base URL are hardcoded (previously described as per-environment). Removed links to draft PRDs and design docs, which are no longer kept in the repository. |
+| 1.3     | Dec 2026   | §7.2–7.3: recommend endpoints now require login; uniform random pick with explicit 404 when empty; data APIs return 400/404/500 JSON errors and the modal shows a message on failure. |

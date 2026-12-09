@@ -170,14 +170,52 @@
         });
     }
 
-    function httpGetAsync(theUrl, callback)
+    // onError (optional) is called with the HTTP status when the request doesn't return 200.
+    function httpGetAsync(theUrl, callback, onError)
     {
         var xmlHttp = new XMLHttpRequest();
-        xmlHttp.onreadystatechange = function() { 
-            if (xmlHttp.readyState == 4 && xmlHttp.status == 200)
-                callback(xmlHttp.responseText);
+        xmlHttp.onreadystatechange = function() {
+            if (xmlHttp.readyState != 4) return;
+            if (xmlHttp.status == 200) callback(xmlHttp.responseText);
+            else if (onError) onError(xmlHttp.status);
         }
-        xmlHttp.open("GET", theUrl, true); // true for asynchronous 
+        xmlHttp.open("GET", theUrl, true); // true for asynchronous
         xmlHttp.send(null);
+    }
+
+    // Shows a short message in the info modal instead of item details.
+    function showModalMessage(mode, message) {
+        document.getElementById('info-title').innerHTML = mode === 'recommendation' ? 'Your recommendation' : 'Item information';
+        document.getElementById('info-picture').src = '';
+        document.getElementById('info-picture').alt = '';
+        document.getElementById('info-name').textContent = message;
+        document.getElementById('info-description').innerHTML = '';
+        document.getElementById('info-additional').innerHTML = '';
+    }
+
+    // Loads an item ({ index, data }) into the info modal; parseResponse is defined by each category page.
+    function loadIntoModal(url, mode) {
+        httpGetAsync(url, (res) => {
+            let parsedResponse;
+            try {
+                parsedResponse = JSON.parse(res);
+            } catch (error) {
+                // Usually an expired session: the login redirect returns HTML instead of JSON.
+                showModalMessage(mode, 'Your session may have expired. Please log in again.');
+                return;
+            }
+            try {
+                parseResponse(parsedResponse, mode);
+            } catch (error) {
+                console.error(error);
+                showModalMessage(mode, "Couldn't show this item. Please try again.");
+            }
+        }, (status) => {
+            if (status === 404) {
+                showModalMessage(mode, mode === 'recommendation' ? 'Nothing to recommend for this filter.' : 'This item does not exist.');
+            } else {
+                showModalMessage(mode, "Couldn't load this right now. Please try again.");
+            }
+        });
     }
 </script>

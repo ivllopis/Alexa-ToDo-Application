@@ -49,38 +49,13 @@
         const center_slide = document.getElementsByClassName('slick-center')[0];
         const current_slide_number = center_slide.getAttribute("data-slide-number");
 
-        httpGetAsync(`${movies_dir}/${current_slide_number}`, (res) =>{
-            try{
-                const parsedResponse = JSON.parse(res);
-                parseResponse(parsedResponse, 'info');
-            } catch(error){
-                console.error(error); //throw error or flash it
-            }
-        });
+        loadIntoModal(`${movies_dir}/${current_slide_number}`, 'info');
     }
 
     function recommendMeSomething(){
         // We use the var filter (defined in carousel) to make different API calls based on the current filter applied to the slides
-        var parsedResponse;
-        if (filter === 'undefined') {
-            httpGetAsync(`${movies_dir}/any`, (res) =>{
-                try{
-                    parsedResponse = JSON.parse(res);
-                    parseResponse(parsedResponse, 'recommendation');
-                } catch(error){
-                    console.error(error); //throw error or flash it
-                }
-            });
-        } else {
-            httpGetAsync(`${movies_dir}/any/${filter}`, (res) =>{
-                try{
-                    parsedResponse = JSON.parse(res);
-                    parseResponse(parsedResponse, 'recommendation');
-                } catch(error){
-                    console.error(error); //throw error or flash it
-                }
-            });
-        }
+        if (filter === 'undefined') loadIntoModal(`${movies_dir}/any`, 'recommendation');
+        else loadIntoModal(`${movies_dir}/any/${filter}`, 'recommendation');
     }
     
     // Request movies from the database and showcase them in the carousel

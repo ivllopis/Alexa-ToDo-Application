@@ -10,6 +10,15 @@ const requireAuth = (req, res, next) => {
     }
 };
 
+// For data APIs called by the frontend: 401 JSON instead of a redirect to the HTML login page.
+const requireAuthApi = (req, res, next) => {
+    if (req.session.loggedin) {
+        next();
+    } else {
+        res.status(401).json({ error: 'Please log in again.' });
+    }
+};
+
 router.get('/', (req, res) => {
     res.redirect('/auth/login');
 });
@@ -62,3 +71,4 @@ router.get('/logout', (req, res) => {
 
 module.exports = router;
 module.exports.requireAuth = requireAuth;
+module.exports.requireAuthApi = requireAuthApi;

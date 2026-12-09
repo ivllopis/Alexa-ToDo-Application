@@ -170,14 +170,14 @@
         });
     }
 
-    // onError (optional) is called with the HTTP status when the request doesn't return 200.
+    // onError (optional) is called with the HTTP status and response text when the request doesn't return 200.
     function httpGetAsync(theUrl, callback, onError)
     {
         var xmlHttp = new XMLHttpRequest();
         xmlHttp.onreadystatechange = function() {
             if (xmlHttp.readyState != 4) return;
             if (xmlHttp.status == 200) callback(xmlHttp.responseText);
-            else if (onError) onError(xmlHttp.status);
+            else if (onError) onError(xmlHttp.status, xmlHttp.responseText);
         }
         xmlHttp.open("GET", theUrl, true); // true for asynchronous
         xmlHttp.send(null);
@@ -210,9 +210,17 @@
                 console.error(error);
                 showModalMessage(mode, "Couldn't show this item. Please try again.");
             }
-        }, (status) => {
-            if (status === 404) {
-                showModalMessage(mode, mode === 'recommendation' ? 'Nothing to recommend for this filter.' : 'This item does not exist.');
+        }, (status, responseText) => {
+            if (status === 401) {
+                showModalMessage(mode, 'Your session has expired. Please log in again.');
+            } else if (status === 404) {
+                // The server says why: no items, no items for this tag, or no such item.
+                let message = mode === 'recommendation' ? 'Nothing to recommend yet.' : 'This item does not exist.';
+                try {
+                    const body = JSON.parse(responseText);
+                    if (body && typeof body.error === 'string') message = body.error;
+                } catch (error) { /* not JSON: keep the default message */ }
+                showModalMessage(mode, message);
             } else {
                 showModalMessage(mode, "Couldn't load this right now. Please try again.");
             }

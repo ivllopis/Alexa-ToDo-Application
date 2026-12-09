@@ -37,28 +37,27 @@ async function getMaxSlideNumber(kind, completed, platform) {
     return entities[0].Slide_number;
 }
 
-// Random item by slide number, or null when there are no items.
-async function pickRandomItem(kind, completed, platform) {
+// Number of items for kind/completed/platform (slide numbers are 0..max).
+async function countItems(kind, completed, platform) {
     const maxSlide = await getMaxSlideNumber(kind, completed, platform);
-    if (maxSlide === null) return null;
-    const index = randomIndex(maxSlide + 1);
-    const [found] = await queries.getInfoEntity(index, kind, completed, platform);
-    if (!found.length) return null;
-    return { index, data: found[0] };
+    return maxSlide === null ? 0 : maxSlide + 1;
 }
 
-// GET .../any. With several platforms, one is picked at random and the others
-// are tried in turn if it has no items.
+// GET .../any. Every item across the given platforms has the same chance: the
+// platform is weighted by its number of items, then the item is picked within it.
 function recommendAny(kind, completed, platforms = [undefined]) {
     return async (req, res) => {
         try {
-            const order = platforms.slice();
-            const first = order.splice(randomIndex(order.length), 1);
-            for (const platform of first.concat(order)) {
-                const result = await pickRandomItem(kind, completed, platform);
-                if (result) return res.json(result);
-            }
-            sendNotFound(res, 'Nothing to recommend yet.');
+            const counts = [];
+            for (const platform of platforms) counts.push(await countItems(kind, completed, platform));
+            const total = counts.reduce((sum, n) => sum + n, 0);
+            if (!total) return sendNotFound(res, 'Nothing to recommend yet.');
+            let index = randomIndex(total);
+            let p = 0;
+            while (index >= counts[p]) index -= counts[p++];
+            const [found] = await queries.getInfoEntity(index, kind, completed, platforms[p]);
+            if (!found.length) return sendNotFound(res, 'Nothing to recommend yet.');
+            res.json({ index, data: found[0] });
         } catch (error) {
             sendError(req, res, error);
         }

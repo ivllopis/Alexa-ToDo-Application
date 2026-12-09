@@ -5,6 +5,7 @@ const authRouter = require('./auth');
 const respond = require('./respond');
 
 const requireAuth = authRouter.requireAuth;
+const requireAuthApi = authRouter.requireAuthApi;
 
 router.get('/', requireAuth, (req, res) => {
     res.render('videogames_landing', {success_msg: req.flash('success_msg'), error_msg: req.flash('error_msg')});
@@ -26,11 +27,11 @@ router.get('/pc_completed', requireAuth, (req, res) => {
     res.render('videogames', {pc_completed: true});
 });
 
-// Data APIs (all require login). Errors: 400/404/500 with { error }.
+// Data APIs (all require login; 401 when not logged in). Errors: 400/401/404/500 with { error }.
 
-// Any platform: picks PC or PS4 at random, falls back to the other if it has no items.
-router.get('/any', requireAuth, respond.recommendAny('Videogame', false, ['PC', 'PS4']));
-router.get('/any_completed', requireAuth, respond.recommendAny('Videogame', true, ['PC', 'PS4']));
+// Any platform: every game on PC or PS4 has the same chance.
+router.get('/any', requireAuthApi, respond.recommendAny('Videogame', false, ['PC', 'PS4']));
+router.get('/any_completed', requireAuthApi, respond.recommendAny('Videogame', true, ['PC', 'PS4']));
 
 for (const [prefix, platform, completed] of [
     ['/pc', 'PC', false],
@@ -38,10 +39,10 @@ for (const [prefix, platform, completed] of [
     ['/ps4', 'PS4', false],
     ['/ps4_completed', 'PS4', true]
 ]) {
-    router.get(`${prefix}/any`, requireAuth, respond.recommendAny('Videogame', completed, [platform]));
-    router.get(`${prefix}/any/:filtertag`, requireAuth, respond.recommendByTag('Videogame', completed, platform));
-    router.get(`${prefix}/infoVideogames`, requireAuth, respond.covers('Videogame', completed, platform));
-    router.get(`${prefix}/:id`, requireAuth, respond.itemById('Videogame', completed, platform));
+    router.get(`${prefix}/any`, requireAuthApi, respond.recommendAny('Videogame', completed, [platform]));
+    router.get(`${prefix}/any/:filtertag`, requireAuthApi, respond.recommendByTag('Videogame', completed, platform));
+    router.get(`${prefix}/infoVideogames`, requireAuthApi, respond.covers('Videogame', completed, platform));
+    router.get(`${prefix}/:id`, requireAuthApi, respond.itemById('Videogame', completed, platform));
 }
 
 module.exports = router;

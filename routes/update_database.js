@@ -548,14 +548,30 @@ async function updateDatabase() {
             let completedUnknown = false;
 
             // Marks a checked item as completed. Returns true when handled (stored, or a logged read error),
-            // false when the item exists neither under its kind nor under Not_found.
+            // false when the item exists neither under its kind nor under Not_found (logged later by enrich).
+            // Enriches an item; for a completed item unknown to Datastore (BUG-10), logs the outcome once,
+            // with the item's context, whether it is stored or the enrichment fails (which aborts the sync).
+            const enrich = async (fetchData) => {
+                const unknownContext = () => ({ sync_stage: 'completed_unknown_item', item_id: id, project_id: String(item.project_id), kind: entityKey.kind });
+                try{
+                    const data = await fetchData();
+                    if(completedUnknown){
+                        const storedAs = !data ? 'skipped' : (data.hasOwnProperty('NotFound') ? 'Not_found' : entityKey.kind);
+                        console.warn(JSON.stringify({ ...unknownContext(), outcome: 'stored_as_completed', stored_as: storedAs }));
+                    }
+                    return data;
+                } catch (error) {
+                    if(completedUnknown){
+                        console.warn(JSON.stringify({ ...unknownContext(), outcome: 'enrichment_failed', error: error?.message, stack: error?.stack }));
+                    }
+                    throw error;
+                }
+            };
+
             const storeCompletedItem = async (key, stage) => {
                 try{
                     const updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
-                    if(!updatedEntity){
-                        console.warn(JSON.stringify({ sync_stage: 'completed_unknown_item', item_id: id, project_id: String(item.project_id), kind: key.kind }));
-                        return false;
-                    }
+                    if(!updatedEntity) return false;
                     batchStoreEntities.push({
                         key: updatedEntity[datastore.KEY],
                         data: updatedEntity,
@@ -616,7 +632,7 @@ async function updateDatabase() {
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = await getShowData(item.content);
+                dataEntityformatted = await enrich(() => getShowData(item.content));
 
             } else if((String(item.project_id) === PCfolderid) || (String(item.project_id) === PS4folderid)){
                 
@@ -632,7 +648,8 @@ async function updateDatabase() {
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = (String(item.project_id) === PCfolderid) ? await getVideogameData(item.content, 'PC') : await getVideogameData(item.content, 'PS4');
+                const platform = (String(item.project_id) === PCfolderid) ? 'PC' : 'PS4';
+                dataEntityformatted = await enrich(() => getVideogameData(item.content, platform));
 
             } else if(String(item.project_id) === booksfolderid){
                 // ===========  Books ===========
@@ -647,7 +664,7 @@ async function updateDatabase() {
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = await getBookData(item.content);
+                dataEntityformatted = await enrich(() => getBookData(item.content));
             }
 
             if(dataEntityformatted && entityKey){

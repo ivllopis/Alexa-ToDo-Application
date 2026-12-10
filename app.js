@@ -93,9 +93,9 @@ app.use('/books', booksRouter);
 app.use('/auth', authRouter);
 
 // A failed sync must not crash the instance: keep serving what is already in Datastore.
-// The details are already logged by logSyncError in routes/update_database.js.
-updateDatabase().catch(() => {
-  console.error('Startup sync failed; serving existing Datastore data.');
+// The details (including the stack) are already logged by logSyncError in routes/update_database.js.
+updateDatabase().catch((error) => {
+  console.error(`Startup sync failed; serving existing Datastore data. Cause: ${error?.message || error}`);
 });
 
 app.get('/', (req, res) => {

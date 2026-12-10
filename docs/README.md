@@ -187,6 +187,7 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 
 ### 6.2 Steps (high level)
 
+0. **Check config:** all five `TODOIST_PROJECT_*` variables must be set (non-empty). If any is missing, the sync logs `stage: config` with the missing names and aborts before anything is fetched, so the sync token is untouched and no items are skipped.
 1. **Read sync token:** Query Datastore for `Sync_token` entity. If none, use `'*'`; otherwise use stored token.
 2. **Get Twitch token:** For IGDB calls during the run.
 3. **Call Todoist Sync API** with the chosen sync token. If an incremental sync returns HTTP 400 (e.g. invalid token), retry once with a full sync (`'*'`).
@@ -194,7 +195,7 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 5. **For each item in `data.items`** (all external API calls and Datastore reads happen here, **outside** the transaction; results are collected in `batchStoreEntities` / `batchDeleteEntities`):
    - **If `is_deleted`:** Resolve kind by trying Videogame → Serie → Movie → Book → Not_found by id; add entity key to `batchDeleteEntities`.
    - **Else, by `project_id`:**
-     - **Series/Movies:** Key = Serie or Movie with `item.id`. If `item.checked`, update entity to `Completed = true`, `Date_completion = item.completed_at` and add to `batchStoreEntities`; else fetch OMDb data, merge tags and preserved fields (Tags, Cover_selected, Date_completion, Expected_time_to_beat_h, First_playthrough_h, Linked_video), handle Not_found and re-store.
+     - **Series/Movies:** Key = Serie or Movie with `item.id`. If `item.checked`, update the entity (under its kind, or under `Not_found`) to `Completed = true`, `Date_completion = item.completed_at` and add to `batchStoreEntities`. If it exists under neither (e.g. created and completed between two syncs), it is enriched like a new item and stored as completed (logged as `completed_unknown_item`). Otherwise fetch OMDb data, merge tags and preserved fields (Tags, Cover_selected, Date_completion, Expected_time_to_beat_h, First_playthrough_h, Linked_video), handle Not_found and re-store.
      - **Videogames (PC/PS4):** Same pattern; key = Videogame with `item.id`; fetch from IGDB + cover + genres; preserve same fields on update.
      - **Books:** Key = Book with `item.id`; fetch from Open Library; preserve same fields on update.
 6. **Run and apply transaction:** `transaction.run()`, then `transaction.delete(batchDeleteEntities)`, `transaction.save(batchStoreEntities)`, save new sync token entity, then `transaction.commit()`.
@@ -202,11 +203,13 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 8. **On errors:**
    - **During steps 6–7:** `transaction.rollback()` is called and the error is logged (`stage: transaction_commit`) but not rethrown. Note that a failure in step 7 happens after the commit, so the data and token are already saved.
    - **During steps 1–5** (Todoist, enrichment APIs, reads): nothing has been written; the error is logged (`stage: update_database`) and **rethrown** to the caller. `app.js` catches it and logs that the startup sync failed, so the instance keeps running and serves the data already in Datastore.
+   - Error logs (`update_database_error`) include the stack trace.
    - In both cases the sync token is only ever written by a successful commit, so the next run retries the same delta.
 
 ### 6.3 Consistency guarantees
 
 - Sync token is updated **only inside the same transaction** that saves all new/updated/deleted entities. If commit fails, token is not updated and Todoist will return the same changes again on the next sync.
+- A missing `TODOIST_PROJECT_*` variable aborts the sync before the token is read or fetched, so items of that category are never skipped past.
 
 ---
 
@@ -255,6 +258,9 @@ Entity keys in Datastore use the **Todoist item id as a string** so that one-to-
 | `TODOIST_PROJECT_VIDEOGAMES_PC` | Todoist project ID for Videogames PC (required for sync) |
 | `TODOIST_PROJECT_VIDEOGAMES_PS4` | Todoist project ID for Videogames PS4 (required for sync) |
 | `TODOIST_PROJECT_BOOKS` | Todoist project ID for Books (required for sync) |
+
+If any `TODOIST_PROJECT_*` variable is missing or empty, the startup sync is aborted and logged (`stage: config`); the app keeps serving existing data.
+
 | `OMDb_API_KEY` | OMDb |
 | `IGDB_API_CLIENT_ID` | IGDB / Twitch |
 | `IGDB_API_SECRET` | Twitch OAuth for IGDB |
@@ -310,4 +316,5 @@ Do not store real project IDs or secrets in documentation or version control.
 | 1.0     | Feb 2025   | Initial PRD from repository review. |
 | 1.1     | Feb 2026   | Todoist: document API v1 Sync endpoint, correct URL, and form-urlencoded request format (fix for 400 Bad Request). |
 | 1.2     | Dec 2026   | §6.2 sync steps corrected to match code (transaction runs after all external calls; error paths). §8.3 note: migration script not in repo. §10: CORS and frontend base URL are hardcoded (previously described as per-environment). Removed links to draft PRDs and design docs, which are no longer kept in the repository. |
-| 1.3     | Dec 2026   | §7.2–7.3: recommend endpoints now require login; uniform random pick with explicit 404 when empty; data APIs return 400/401/404/500 JSON errors (401 instead of a login redirect) and the modal shows a message on failure; `/videogames/any` is uniform across both platforms. |
+| 1.3     | Dec 2026   | §7.2–7.3: recommend endpoints now require login; uniform random pick with explicit 404 when empty; data APIs return 400/401/404/500 JSON errors (401 instead of a login redirect) and the modal shows a message on failure; (each platform weighted by its number of games). |
+| 1.4     | Dec 2026   | §6.2–6.3: sync aborts (token untouched) when a `TODOIST_PROJECT_*` variable is missing; a completed item unknown to Datastore is enriched and stored as completed instead of being dropped; sync error logs include the stack. §8.1 note on missing project variables. |

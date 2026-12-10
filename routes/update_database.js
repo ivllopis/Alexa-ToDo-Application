@@ -265,25 +265,27 @@ async function updateSlideNumbersDatabase() {
     }
 }
 
+function formatCompletionDate(date) {
+    if(date !== null && typeof date !== 'undefined'){
+        return datetime.create(date, 'Y/m/d H:M').format();
+    }
+    return 'YYYY/mm/dd H:M';
+}
+
 async function completedElementfromtheDatabase(entityKey, date) {
     return new Promise(async (resolve, reject) => {
         try{
-            let formattedDate;
-            if(date !== null){
-                formattedDate = datetime.create(date, 'Y/m/d H:M').format();
-            } else {
-                formattedDate = 'YYYY/mm/dd H:M'
-            }
+            const formattedDate = formatCompletionDate(date);
 
             let [entity] = await datastore.get(entityKey);
 
-            // Check if the entity exists in the database (it should, as we are updating information)
+            // Check if the entity exists in the database (it may not: e.g. created and completed between two syncs)
             if(!entity){
                 // Items that never matched an external API are stored under the Not_found kind
                 const notFoundKey = datastore.key(['Not_found', entityKey.name]);
                 [entity] = await datastore.get(notFoundKey);
                 if(!entity){
-                    console.warn(`Warning: I cannot mark ${entityKey.name} as completed, because I could not find it in the database.`);
+                    // The caller enriches and stores the item as completed
                     resolve(null);
                     return;
                 }
@@ -469,21 +471,52 @@ function logSyncError(stage, error) {
         stage,
         message: error?.message || String(error),
         http_status: error?.response?.status,
-        todoist_error: error?.response?.data
+        todoist_error: error?.response?.data,
+        stack: error?.stack
     };
     console.error(JSON.stringify(payload));
 }
 
+const REQUIRED_PROJECT_VARS = [
+    'TODOIST_PROJECT_SERIES',
+    'TODOIST_PROJECT_MOVIES',
+    'TODOIST_PROJECT_VIDEOGAMES_PC',
+    'TODOIST_PROJECT_VIDEOGAMES_PS4',
+    'TODOIST_PROJECT_BOOKS'
+];
+
+/**
+ * Reads the Todoist project IDs. If any is missing, logs and throws before anything is fetched,
+ * so the sync token is not advanced past items that would otherwise be silently skipped.
+ */
+function readProjectIds() {
+    const ids = {};
+    const missing = [];
+    for (const name of REQUIRED_PROJECT_VARS) {
+        const value = String(process.env[name] || '').trim();
+        if (!value) missing.push(name);
+        ids[name] = value;
+    }
+    if (missing.length) {
+        const error = new Error(`Missing Todoist project env vars: ${missing.join(', ')}. Sync aborted; sync token not changed.`);
+        logSyncError('config', error);
+        throw error;
+    }
+    return ids;
+}
+
 async function updateDatabase() {
+    const projectIds = readProjectIds();
+
     try{
         let datafromTodoist;
         let batchStoreEntities = [], batchDeleteEntities = [];
 
-        const seriesfolderid = String(process.env.TODOIST_PROJECT_SERIES || '');
-        const moviesfolderid = String(process.env.TODOIST_PROJECT_MOVIES || '');
-        const PCfolderid = String(process.env.TODOIST_PROJECT_VIDEOGAMES_PC || '');
-        const PS4folderid = String(process.env.TODOIST_PROJECT_VIDEOGAMES_PS4 || '');
-        const booksfolderid = String(process.env.TODOIST_PROJECT_BOOKS || '');
+        const seriesfolderid = projectIds.TODOIST_PROJECT_SERIES;
+        const moviesfolderid = projectIds.TODOIST_PROJECT_MOVIES;
+        const PCfolderid = projectIds.TODOIST_PROJECT_VIDEOGAMES_PC;
+        const PS4folderid = projectIds.TODOIST_PROJECT_VIDEOGAMES_PS4;
+        const booksfolderid = projectIds.TODOIST_PROJECT_BOOKS;
 
         // Check if there is an existing sync_token in the database to do a partial sync
         const [sync_tokens] = await getEntitiesDatabase('Sync_token');
@@ -512,6 +545,43 @@ async function updateDatabase() {
             if (!id) continue;
 
             let dataEntityformatted, entityKey;
+            let completedUnknown = false;
+
+            // Marks a checked item as completed. Returns true when handled (stored, or a logged read error),
+            // false when the item exists neither under its kind nor under Not_found (logged later by enrich).
+            // Enriches an item; for a completed item unknown to Datastore (BUG-10), logs the outcome once,
+            // with the item's context, whether it is stored or the enrichment fails (which aborts the sync).
+            const enrich = async (fetchData) => {
+                const unknownContext = () => ({ sync_stage: 'completed_unknown_item', item_id: id, project_id: String(item.project_id), kind: entityKey.kind });
+                try{
+                    const data = await fetchData();
+                    if(completedUnknown){
+                        const storedAs = !data ? 'skipped' : (data.hasOwnProperty('NotFound') ? 'Not_found' : entityKey.kind);
+                        console.warn(JSON.stringify({ ...unknownContext(), outcome: 'stored_as_completed', stored_as: storedAs }));
+                    }
+                    return data;
+                } catch (error) {
+                    if(completedUnknown){
+                        console.warn(JSON.stringify({ ...unknownContext(), outcome: 'enrichment_failed', error: error?.message, stack: error?.stack }));
+                    }
+                    throw error;
+                }
+            };
+
+            const storeCompletedItem = async (key, stage) => {
+                try{
+                    const updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
+                    if(!updatedEntity) return false;
+                    batchStoreEntities.push({
+                        key: updatedEntity[datastore.KEY],
+                        data: updatedEntity,
+                        excludeFromIndexes: excludefromindexes
+                    });
+                } catch (error) {
+                    console.warn(JSON.stringify({ sync_stage: stage, item_id: id, error: error?.message, stack: error?.stack }));
+                }
+                return true;
+            };
 
             // What to do if the entity has been deleted
             if(item.is_deleted){
@@ -556,23 +626,13 @@ async function updateDatabase() {
 
                 // What to do if it has been marked as completed
                 if(item.checked){
-                    try{
-                        let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity){
-                            batchStoreEntities.push({
-                                key: updatedEntity[datastore.KEY],
-                                data: updatedEntity,
-                                excludeFromIndexes: excludefromindexes
-                            });
-                        }
-                    } catch (error) {
-                        console.warn(JSON.stringify({ sync_stage: 'completed_show', error: error?.message }));
-                    }
-                    continue;
+                    if(await storeCompletedItem(entityKey, 'completed_show')) continue;
+                    // Unknown to Datastore: enrich it below like a new item and store it as completed (BUG-10)
+                    completedUnknown = true;
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = await getShowData(item.content);
+                dataEntityformatted = await enrich(() => getShowData(item.content));
 
             } else if((String(item.project_id) === PCfolderid) || (String(item.project_id) === PS4folderid)){
                 
@@ -582,23 +642,14 @@ async function updateDatabase() {
 
                 // What to do if it has been marked as completed
                 if(item.checked){
-                    try{
-                        let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity){
-                            batchStoreEntities.push({
-                                key: updatedEntity[datastore.KEY],
-                                data: updatedEntity,
-                                excludeFromIndexes: excludefromindexes
-                            });
-                        }
-                    } catch (error) {
-                        console.warn(JSON.stringify({ sync_stage: 'completed_game', error: error?.message }));
-                    }
-                    continue;
+                    if(await storeCompletedItem(entityKey, 'completed_game')) continue;
+                    // Unknown to Datastore: enrich it below like a new item and store it as completed (BUG-10)
+                    completedUnknown = true;
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = (String(item.project_id) === PCfolderid) ? await getVideogameData(item.content, 'PC') : await getVideogameData(item.content, 'PS4');
+                const platform = (String(item.project_id) === PCfolderid) ? 'PC' : 'PS4';
+                dataEntityformatted = await enrich(() => getVideogameData(item.content, platform));
 
             } else if(String(item.project_id) === booksfolderid){
                 // ===========  Books ===========
@@ -607,26 +658,20 @@ async function updateDatabase() {
 
                 // What to do if it has been marked as completed
                 if(item.checked){
-                    try{
-                        let updatedEntity = await completedElementfromtheDatabase(entityKey, item.completed_at);
-                        if(updatedEntity){
-                            batchStoreEntities.push({
-                                key: updatedEntity[datastore.KEY],
-                                data: updatedEntity,
-                                excludeFromIndexes: excludefromindexes
-                            });
-                        }
-                    } catch (error) {
-                        console.warn(JSON.stringify({ sync_stage: 'completed_book', error: error?.message }));
-                    }
-                    continue;
+                    if(await storeCompletedItem(entityKey, 'completed_book')) continue;
+                    // Unknown to Datastore: enrich it below like a new item and store it as completed (BUG-10)
+                    completedUnknown = true;
                 }
 
                 // What to do if it is a new entry || What to do if it has changed name
-                dataEntityformatted = await getBookData(item.content);
+                dataEntityformatted = await enrich(() => getBookData(item.content));
             }
 
             if(dataEntityformatted && entityKey){
+                if(completedUnknown){
+                    dataEntityformatted.Completed = true;
+                    dataEntityformatted.Date_completion = formatCompletionDate(item.completed_at);
+                }
                 if(dataEntityformatted.hasOwnProperty("NotFound")){
                     batchStoreEntities.push({
                         key: datastore.key(['Not_found', id]),

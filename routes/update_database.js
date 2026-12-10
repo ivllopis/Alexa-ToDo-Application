@@ -610,19 +610,22 @@ async function updateDatabase() {
                 return staleEntities;
             };
 
+            // A failed read is fatal, like every other read in this loop: the sync aborts with the token
+            // untouched, so the completion is retried on the next sync instead of being skipped.
             const storeCompletedItem = async (key, stage) => {
+                let updatedEntity;
                 try{
-                    const updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
-                    if(!updatedEntity) return false;
-                    batchStoreEntities.push({
-                        key: updatedEntity[datastore.KEY],
-                        data: updatedEntity,
-                        excludeFromIndexes: excludefromindexes
-                    });
+                    updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
                 } catch (error) {
                     console.warn(JSON.stringify({ sync_stage: stage, item_id: id, error: error?.message, stack: error?.stack }));
-                    return true;
+                    throw error;
                 }
+                if(!updatedEntity) return false;
+                batchStoreEntities.push({
+                    key: updatedEntity[datastore.KEY],
+                    data: updatedEntity,
+                    excludeFromIndexes: excludefromindexes
+                });
                 await deleteStaleCopies(key.kind);
                 return true;
             };

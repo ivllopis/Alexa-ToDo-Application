@@ -13,6 +13,37 @@ const getEntityDatabaseById = (kind, id) => {
     return datastore.get(entityKey);
 };
 
+const MEDIA_KINDS = ['Serie', 'Movie', 'Videogame', 'Book'];
+// Kinds enriched from the same source (OMDb), so a chosen cover still fits after a move between them
+const SHOW_KINDS = ['Serie', 'Movie'];
+
+// Copies of an item under the media kinds other than currentKind (left behind when the item moves
+// between Todoist projects of different kinds, BUG-18). One batched read; Not_found is handled separately.
+async function findStaleEntities(id, currentKind) {
+    const keys = MEDIA_KINDS.filter(kind => kind !== currentKind).map(kind => datastore.key([kind, id]));
+    const [entities] = await datastore.get(keys);
+    return entities.filter(Boolean);
+}
+
+// Copies the user-set fields of a previously stored entity into the freshly enriched one.
+// From the same kind, all fields carry over. From a stale copy under another kind (BUG-18), game-only
+// fields never cross, and the cover only crosses between Serie and Movie.
+// keepCompletionDate: false when Todoist's completion date must win.
+function carryOverFields(target, targetKind, source, keepCompletionDate) {
+    if ((typeof source.Tags !== 'undefined') && (source.Tags.length > target.Tags.length)) target.Tags = source.Tags;
+    // TODO: update the tags in Todoist and make this fetch from Todoist directly to update them
+    const sourceKind = source[datastore.KEY].kind;
+    const sameKind = sourceKind === targetKind;
+    const coverFits = sameKind || (SHOW_KINDS.includes(sourceKind) && SHOW_KINDS.includes(targetKind));
+    if (coverFits && typeof source.Cover_selected !== 'undefined') target.Cover_selected = source.Cover_selected;
+    if (keepCompletionDate && typeof source.Date_completion !== 'undefined') target.Date_completion = source.Date_completion;
+    if (sameKind) {
+        if (typeof source.Expected_time_to_beat_h !== 'undefined') target.Expected_time_to_beat_h = source.Expected_time_to_beat_h;
+        if (typeof source.First_playthrough_h !== 'undefined') target.First_playthrough_h = source.First_playthrough_h;
+    }
+    if (typeof source.Linked_video !== 'undefined') target.Linked_video = source.Linked_video;
+}
+
 const getEntitiesDatabase = (kind, completed, filterPlatformproperty) => {
     let query;
     if(filterPlatformproperty) {
@@ -568,18 +599,34 @@ async function updateDatabase() {
                 }
             };
 
+            // Queues for deletion the copies of this item under the other media kinds (the item moved
+            // between Todoist projects, BUG-18) and returns them, so their user-set fields can be carried over.
+            const deleteStaleCopies = async (kind) => {
+                const staleEntities = await findStaleEntities(id, kind);
+                for(const stale of staleEntities){
+                    console.warn(JSON.stringify({ sync_stage: 'moved_item', item_id: id, from_kind: stale[datastore.KEY].kind, to_kind: kind }));
+                    batchDeleteEntities.push(stale[datastore.KEY]);
+                }
+                return staleEntities;
+            };
+
+            // A failed read is fatal, like every other read in this loop: the sync aborts with the token
+            // untouched, so the completion is retried on the next sync instead of being skipped.
             const storeCompletedItem = async (key, stage) => {
+                let updatedEntity;
                 try{
-                    const updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
-                    if(!updatedEntity) return false;
-                    batchStoreEntities.push({
-                        key: updatedEntity[datastore.KEY],
-                        data: updatedEntity,
-                        excludeFromIndexes: excludefromindexes
-                    });
+                    updatedEntity = await completedElementfromtheDatabase(key, item.completed_at);
                 } catch (error) {
                     console.warn(JSON.stringify({ sync_stage: stage, item_id: id, error: error?.message, stack: error?.stack }));
+                    throw error;
                 }
+                if(!updatedEntity) return false;
+                batchStoreEntities.push({
+                    key: updatedEntity[datastore.KEY],
+                    data: updatedEntity,
+                    excludeFromIndexes: excludefromindexes
+                });
+                await deleteStaleCopies(key.kind);
                 return true;
             };
 
@@ -672,6 +719,8 @@ async function updateDatabase() {
                     dataEntityformatted.Completed = true;
                     dataEntityformatted.Date_completion = formatCompletionDate(item.completed_at);
                 }
+                // Drop the copies left under another kind if the item moved between projects (BUG-18)
+                const staleEntities = await deleteStaleCopies(entityKey.kind);
                 if(dataEntityformatted.hasOwnProperty("NotFound")){
                     batchStoreEntities.push({
                         key: datastore.key(['Not_found', id]),
@@ -692,15 +741,12 @@ async function updateDatabase() {
                     // Check if the entity was previosuly stored in DB
                     let [storedEntity] = await datastore.get(entityKey);
                     // If the entity existed in DB, store its relevant specifically set fields in the updated entity
+                    // Relevant fields for now: Tags, Cover_selected, Date_completion, Expected_time_to_beat_h, First_playthrough_h & Linked_video
                     if(storedEntity){
-                        // Relevant fields for now: Tags, Cover_selected, Date_completion, Expected_time_to_beat_h, First_playthrough_h & Linked_video
-                        if ((typeof storedEntity.Tags !== 'undefined') && (storedEntity.Tags.length > dataEntityformatted.Tags.length)) dataEntityformatted.Tags = storedEntity.Tags;
-                        // TODO: update the tags in Todoist and make this fetch from Todoist directly to update them
-                        if (typeof storedEntity.Cover_selected !== 'undefined') dataEntityformatted.Cover_selected = storedEntity.Cover_selected;
-                        if (typeof storedEntity.Date_completion !== 'undefined') dataEntityformatted.Date_completion = storedEntity.Date_completion;
-                        if (typeof storedEntity.Expected_time_to_beat_h !== 'undefined') dataEntityformatted.Expected_time_to_beat_h = storedEntity.Expected_time_to_beat_h;
-                        if (typeof storedEntity.First_playthrough_h !== 'undefined') dataEntityformatted.First_playthrough_h = storedEntity.First_playthrough_h;
-                        if (typeof storedEntity.Linked_video !== 'undefined') dataEntityformatted.Linked_video = storedEntity.Linked_video;
+                        carryOverFields(dataEntityformatted, entityKey.kind, storedEntity, true);
+                    } else if(staleEntities.length){
+                        // Moved from another kind: keep what the user set there (Todoist's completion date wins)
+                        carryOverFields(dataEntityformatted, entityKey.kind, staleEntities[0], !completedUnknown);
                     }
 
                     batchStoreEntities.push({
